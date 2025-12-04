@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>OODaiP聊天室 - 群聊</title>
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body class="chat-page">
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="me">
+        <div class="avatar">🙂</div>
+        <div class="name">{{ nickname }}</div>
+      </div>
+      <div class="tabs">
+        <button class="active">聊天</button>
+        <button>联系人</button>
+        <button>通知</button>
+      </div>
+      <div class="rooms">
+         <div class="room active">默认房间 <span id="onlineCount" class="badge"></span></div>
+       </div>
+      <div class="online">
+        <div class="title">在线用户 <span id="onlineCountTitle" class="badge"></span></div>
+        <ul id="onlineList" class="list"></ul>
+      </div>
+      <button id="exitBtn" class="exit">退出</button>
+    </aside>
+
+    <main class="chat">
+      <header class="chat-header">
+        <div>默认房间</div>
+        <div class="tools">
+          <button id="historyBtn">历史记录</button>
+        </div>
+      </header>
+      <section id="messages" class="messages"></section>
+      <footer class="composer">
+        <div class="actions">
+          <button class="emoji-btn" title="Emoji">😀</button>
+          <select id="atSelect">
+            <option value=""></option>
+            <option>@音乐一下</option>
+            <option>@电影</option>
+            <option>@天气</option>
+            <option>@新闻</option>
+            <option>@小视频</option>
+            <option>@成小理</option>
+          </select>
+        </div>
+        <input type="text" id="msgInput" placeholder="输入消息，支持@和emoji" />
+        <button id="sendBtn" class="primary">发送</button>
+      </footer>
+      <div id="emojiPanel" style="display:none;padding:8px;background:#fff;border-top:1px solid #eee;">
+        <div id="emojiGrid" style="display:flex;flex-wrap:wrap;gap:6px"></div>
+      </div>
+    </main>
+  </div>
+
+  <script src="/static/lib/jquery-3.7.1.min.js"></script>
+  <script>
+    const nickname = '{{ nickname }}';
+    let ws;
+    let serverUrl;
+    const stickerSrc = '/emoji.png';
+    const emojiList = ['😀','😁','😂','🤣','😊','😍','😘','😎','🤗','🤔','🤨','😏','😴','😮','😳','😇','🥳','😭','😡','👍','👏','🙏','💪','🔥','✨','🌟','🎉','❤️','💖'];
+
+    // 渲染在线用户列表
+    function renderOnline(list){
+         const box = document.getElementById('onlineList');
+         box.innerHTML = '';
+         list.forEach(name => {
+             const li = document.createElement('li');
+             li.textContent = name;
+             box.appendChild(li);
+         });
+         const countEl = document.getElementById('onlineCount');
+         if(countEl) countEl.textContent = String(list.length);
+         const countTitleEl = document.getElementById('onlineCountTitle');
+         if(countTitleEl) countTitleEl.textContent = String(list.length);
+    }
+
+    // 从URL中读取server参数并建立连接
+    (function(){
+      const params = new URLSearchParams(location.search);
+      serverUrl = params.get('server') || '{{ ws_fallback }}';
+      ws = new WebSocket(serverUrl);
+      ws.onopen = ()=> {
+        addSystem('已连接服务器: ' + serverUrl);
+        // 通知服务器我已加入，携带昵称
+        ws.send(JSON.stringify({type:'join', nickname}));
+      };
+      ws.onmessage = (e)=>{
+        try{
+          const data = JSON.parse(e.data);
+          if(data.type === 'online'){
+            renderOnline(data.list || data.users || []);
+          }else if(data.type === 'ai_start'){
+            createOrGetStreamItem(data.id, data.nickname || '成小理');
+          }else if(data.type === 'ai_delta'){
+            appendStreamDelta(data.id, data.nickname || '成小理', data.text || '');
+          }else if(data.type === 'ai_end'){
+            finalizeStreamItem(data.id);
+          }else{
+            renderMessage(data);
+          }
+        }catch(err){
+          renderMessage({type:'text', nickname:'系统', text:e.data});
+        }
+      };
+      ws.onclose = ()=> addSystem('连接已关闭');
+    })();
+
+    function addSystem(text){
+      renderMessage({type:'system', text});
+    }
+
+    function renderMessage(m){
+      const box = document.getElementById('messages');
+      const item = document.createElement('div');
+      item.className = 'msg ' + (m.type || 'text');
+      const isSelf = m.nickname === nickname;
+      let content = `<div class="text">${escapeHtml(m.text || '')}</div>`;
+      if(m.type === 'sticker' && m.src){
+        content = `<img src="${escapeAttr(m.src)}" style="max-width:160px;max-height:160px">`;
+      }else if(m.type === 'emoji'){
+        content = `<div style="font-size:24px">${escapeHtml(m.text || '')}</div>`;
+      }else if(m.type === 'music'){
+        const cover = escapeAttr(m.image || '');
+        const title = escapeHtml(m.name || '未知歌曲');
+        const singer = escapeHtml(m.singer || '未知歌手');
+        const src = escapeAttr(m.url || '');
+        content = `
+          <div class="music-card">
+            <img class="cover" src="${cover}" alt="cover">
+            <div class="info">
+              <div class="title">${title}</div>
+              <div class="singer">${singer}</div>
+              <audio class="player" controls src="${src}"></audio>
+            </div>
+          </div>`;
+      }else if(m.type === 'video'){
+        const src = escapeAttr(m.src || '');
+        content = `<div class="video-card"><iframe src="${src}" width="400" height="400" frameborder="0" allowfullscreen></iframe></div>`;
+      }else if(m.type === 'weather'){
+        const city = escapeHtml(m.city || '天气');
+        const wea = escapeHtml(m.wea || '--');
+        const tem = escapeHtml(m.tem || '--');
+        const hum = escapeHtml(m.hum || '--');
+        const win = escapeHtml(m.win || '--');
+        const aqi = escapeHtml(m.aqi || '--');
+        const date = escapeHtml(m.date || '');
+        const icon = escapeAttr(m.icon || '');
+        content = `
+          <div class="weather-card">
+            ${icon ? `<img class="icon" src="${icon}">` : ''}
+            <div class="info">
+              <div class="city">${city} ${date}</div>
+              <div class="line">${wea}  温度：${tem}  湿度：${hum}</div>
+              <div class="line">风：${win}  空气：${aqi}</div>
+              ${m.tips ? `<div class="tips">${escapeHtml(m.tips)}</div>` : ''}
+            </div>
+          </div>`;
+      }else if(m.type === 'news'){
+        const items = Array.isArray(m.items) ? m.items : [];
+        const html = items.map(it=>{
+          const t = escapeHtml(it.title || '热榜');
+          const c = escapeAttr(it.cover || '');
+          return `<div class="news-item">${c ? `<img src="${c}" class="thumb">` : ''}<div class="t">${t}</div></div>`;
+        }).join('');
+        content = `<div class="news-card">${html || '<div class="news-empty">暂无数据</div>'}</div>`;
+      }
+      item.innerHTML = `
+        <div class="bubble ${isSelf ? 'self' : ''}">
+          <div class="meta">${m.nickname || '系统'}</div>
+          ${content}
+        </div>`;
+      box.appendChild(item);
+      // 自动滚到最新消息（兼容不同浏览器布局时机）
+      requestAnimationFrame(()=>{
+        item.scrollIntoView({behavior:'smooth', block:'end'});
+        box.scrollTop = box.scrollHeight;
+      });
+    }
+    function createOrGetStreamItem(id, who){
+      const box = document.getElementById('messages');
+      let item = document.querySelector('[data-id="'+id+'"]');
+      if(item) return item;
+      item = document.createElement('div');
+      item.className = 'msg ai';
+      item.setAttribute('data-id', id);
+      item.innerHTML = `
+        <div class="bubble">
+          <div class="meta">${escapeHtml(who)}</div>
+          <div class="text" id="text_${id}"></div>
+        </div>`;
+      box.appendChild(item);
+      requestAnimationFrame(()=>{
+        item.scrollIntoView({behavior:'smooth', block:'end'});
+        box.scrollTop = box.scrollHeight;
+      });
+      return item;
+    }
+    function appendStreamDelta(id, who, t){
+      const item = createOrGetStreamItem(id, who);
+      const el = document.getElementById('text_'+id);
+      if(el){ el.textContent += t; }
+    }
+    function finalizeStreamItem(id){
+      const item = document.querySelector('[data-id="'+id+'"]');
+      if(item){ }
+    }
+
+    function escapeHtml(str){
+      return str.replace(/[&<>"]/g, s=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[s]));
+    }
+    function escapeAttr(str){
+      return String(str || '').replace(/[&<>"]/g, s=>({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;"}[s]));
+    }
+
+    document.querySelector('.emoji-btn').addEventListener('click', ()=>{
+      const panel = document.getElementById('emojiPanel');
+      const grid = document.getElementById('emojiGrid');
+      panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+      if(grid.childElementCount === 0){
+        emojiList.forEach(e=>{
+          const b = document.createElement('button');
+          b.textContent = e;
+          b.style.border = '1px solid #eee';
+          b.style.borderRadius = '6px';
+          b.style.padding = '6px';
+          b.addEventListener('click', ()=>{
+            sendEmoji(e);
+          });
+          grid.appendChild(b);
+        });
+      }
+    });
+    (function(){
+      const btn = document.getElementById('stickerBtn');
+      if(btn){
+        btn.addEventListener('click', ()=>{
+          if(ws && ws.readyState === WebSocket.OPEN){
+            ws.send(JSON.stringify({type:'sticker', nickname, src: stickerSrc}));
+          }
+        });
+      }
+    })();
+
+    document.getElementById('atSelect').addEventListener('change', function(){
+      const v = this.value;
+      if(!v) return;
+      const input = document.getElementById('msgInput');
+      input.value += ' ' + v + ' ';
+      this.value = '';
+      input.focus();
+    });
+
+    document.getElementById('sendBtn').addEventListener('click', send);
+    document.getElementById('msgInput').addEventListener('keydown', (e)=>{
+      if(e.key === 'Enter') send();
+    });
+
+    function send(){
+      const text = document.getElementById('msgInput').value.trim();
+      if(!text) return;
+      const msg = {type:'text', nickname, text};
+      ws && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
+      document.getElementById('msgInput').value = '';
+    }
+    function sendEmoji(e){
+      const msg = {type:'emoji', nickname, text: e};
+      ws && ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
+    }
+
+    document.getElementById('historyBtn').addEventListener('click', ()=>{
+      alert('历史记录功能正在建设中');
+    });
+
+    document.getElementById('exitBtn').addEventListener('click', ()=>{
+      try{ ws && ws.close(); }catch(e){}
+      window.location.href = '/';
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OODaiP聊天室 - 登录</title>
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body class="login-page">
+  <div class="login-card">
+    <div class="logo"><img src="/logo.png" alt="logo" style="width:100%;height:100%;object-fit:contain"></div>
+    <h2>OODaiP聊天室</h2>
+    <p class="subtitle">输入昵称和密码进入聊天</p>
+    <form action="/chat" method="get">
+      <label for="nickname">昵称</label>
+      <div class="input">
+        <input id="nickname" name="nickname" type="text" placeholder="你的昵称" required>
+      </div>
+
+      <label for="password">密码</label>
+      <div class="input">
+        <input id="password" name="password" type="password" placeholder="请输入密码" required>
+      </div>
+
+      <label for="server">服务器</label>
+      <div class="input" style="gap:8px">
+        <select id="serverPreset">
+          <option value="local">本地服务器</option>
+          <option value="public">公网服务器</option>
+        </select>
+        <input id="server" name="server" type="text" value="{{ ws_server }}" required>
+      </div>
+
+      <button class="primary" type="submit">进入聊天</button>
+    </form>
+    {% if error %}
+    <p class="subtitle">{{ error }}</p>
+    {% end %}
+  </div>
+  <script>
+    (function(){
+      var presets = {
+        local: '{{ ws_local }}',
+        public: '{{ ws_public }}'
+      };
+      var select = document.getElementById('serverPreset');
+      var input = document.getElementById('server');
+      if(select && input){
+        input.value = presets.local || input.value;
+        select.addEventListener('change', function(){
+          var v = this.value;
+          if(presets[v]) input.value = presets[v];
+        });
+      }
+    })();
+  </script>
+  
+</body>
+</html>
